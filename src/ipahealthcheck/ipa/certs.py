@@ -881,17 +881,18 @@ class IPACertMatchCheck(IPAPlugin):
                                  dbdir=dbpath,
                                  certdir=paths.IPA_CA_CRT,
                                  msg=('CA Certificate nickname {nickname} '
-                                      'with serial number {serial} '
-                                      'is in {dbdir} but is not in'
-                                      '%s' % paths.IPA_CA_CRT))
+                                      'with serial number {serial_number} '
+                                      'is in {dbdir} but is not in '
+                                      '{certdir}'))
             return ok
 
         try:
             cacerts = x509.load_certificate_list_from_file(paths.IPA_CA_CRT)
-        except Exception:
+        except Exception as e:
             yield Result(self, constants.ERROR,
                          key=paths.IPA_CA_CRT.replace(os.path.sep, '_'),
                          path=paths.IPA_CA_CRT,
+                         error=str(e),
                          msg='Unable to load CA cert file {path}: {error}')
             return
 
@@ -918,8 +919,8 @@ class IPACertMatchCheck(IPAPlugin):
                              key=str(dn),
                              dn=str(dn),
                              serial_number=cert.serial_number,
-                             msg=('CA Certificate serial number {serial} is '
-                                  'in LDAP \'{dn}\' but is not in '
+                             msg=('CA Certificate serial number {serial_number} '
+                                  'is in LDAP \'{dn}\' but is not in '
                                   '%s' % paths.IPA_CA_CRT))
 
         # Ensure NSS DBs have matching CA certs for /etc/ipa/ca.crt

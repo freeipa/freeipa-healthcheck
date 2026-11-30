@@ -144,6 +144,86 @@ class TestIPACertMatch(BaseTest):
         assert result.result == constants.ERROR
         assert result.source == 'ipahealthcheck.ipa.certs'
         assert result.check == 'IPACertMatchCheck'
+        # Every result message must be formattable with its own kwargs.
+        # Regression: a template used {serial} while only a serial_number
+        # kwarg was provided, so rendering that result raised KeyError.
+        for res in self.results.results:
+            if 'msg' in res.kw:
+                res.kw['msg'].format(**res.kw)
+
+    @patch('ipalib.x509.load_certificate_list_from_file')
+    @patch('ipaserver.install.certs.CertDB')
+    def test_etc_cacert_load_failure(self, mock_certdb, mock_load_cert):
+        """A failure to load /etc/ipa/ca.crt is reported and renderable.
+
+        Regression: the result message referenced {error} but no error
+        kwarg was provided, so formatting it for output raised KeyError.
+        """
+        fake_conn = LDAPClient('ldap://localhost', no_schema=True)
+        cacertentry = LDAPEntry(fake_conn,
+                                DN('cn=%s IPA CA' % m_api.env.realm,
+                                   'cn=certificates,cn=ipa,cn=etc',
+                                    m_api.env.basedn),
+                                CACertificate=[IPACertificate()])
+
+        mock_certdb.return_value = mock_CertDB(self.trust)
+        mock_load_cert.side_effect = IOError('cannot read ca.crt')
+
+        framework = object()
+        registry.initialize(framework, config.Config())
+        f = IPACertMatchCheck(registry)
+        f.conn = mock_ldap([cacertentry])
+        self.results = capture_results(f)
+
+        assert len(self.results) == 1
+        result = self.results.results[0]
+        assert result.result == constants.ERROR
+        assert result.source == 'ipahealthcheck.ipa.certs'
+        assert result.check == 'IPACertMatchCheck'
+        # Must be renderable: formatting the msg with its kwargs must not
+        # raise, and must include the underlying error.
+        formatted = result.kw['msg'].format(**result.kw)
+        assert 'cannot read ca.crt' in formatted
+
+    @patch('ipalib.x509.load_certificate_list')
+    @patch('ipalib.x509.load_certificate_list_from_file')
+    @patch('ipaserver.install.certs.CertDB')
+    def test_nssdb_cacert_mismatch(self, mock_certdb, mock_load_cert,
+                                   mock_load_list):
+        """A CA cert in an NSS DB but not in /etc/ipa/ca.crt is reported and
+        renderable.
+
+        Regression: the database-mismatch message used {serial} while only a
+        serial_number kwarg was provided, so formatting it for output raised
+        KeyError. LDAP is made to match /etc/ipa/ca.crt so only the NSS DB
+        mismatches.
+        """
+        fake_conn = LDAPClient('ldap://localhost', no_schema=True)
+        cacertentry = LDAPEntry(fake_conn,
+                                DN('cn=%s IPA CA' % m_api.env.realm,
+                                   'cn=certificates,cn=ipa,cn=etc',
+                                    m_api.env.basedn),
+                                CACertificate=[IPACertificate()])
+
+        mock_certdb.return_value = mock_CertDB(self.trust)
+        # /etc/ipa/ca.crt and LDAP agree (serial 1); the NSS DB has a
+        # different cert (serial 2), so match_cacert_and_db reports a mismatch.
+        mock_load_cert.return_value = [IPACertificate()]
+        mock_load_list.return_value = [IPACertificate(serial_number=2)]
+
+        framework = object()
+        registry.initialize(framework, config.Config())
+        f = IPACertMatchCheck(registry)
+        f.conn = mock_ldap([cacertentry])
+        self.results = capture_results(f)
+
+        errors = [r for r in self.results.results
+                  if r.result == constants.ERROR]
+        assert errors
+        # Every result message must be formattable with its own kwargs.
+        for res in self.results.results:
+            if 'msg' in res.kw:
+                res.kw['msg'].format(**res.kw)
 
     @patch('ipaserver.install.cainstance.CAInstance')
     def test_cacert_caless(self, mock_cainstance):
